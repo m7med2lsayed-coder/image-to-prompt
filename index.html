@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="manifest" href="manifest.json">
+  <title>صورة ← برومبت</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #0f172a; font-family: 'Segoe UI', Tahoma, sans-serif; }
+    .drop-zone { border: 2px dashed #4b5563; transition: .2s; cursor: pointer; }
+    .drop-zone.dragover { border-color: #38bdf8; background: rgba(56,189,248,0.1); }
+    .preview-img { max-height: 280px; object-fit: contain; border-radius: 12px; }
+    .loader { border-top-color: #38bdf8; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+  <div class="w-full max-w-lg">
+    <div class="bg-slate-800/80 backdrop-blur-sm rounded-2xl p-6 shadow-2xl border border-slate-700">
+      <h1 class="text-2xl font-bold text-white text-center mb-2">🖼️ من الصورة إلى البرومبت</h1>
+      <p class="text-gray-400 text-sm text-center mb-6">ارفع صورة وسيُحلِّلها الذكاء الاصطناعي داخل متصفحك</p>
+
+      <!-- منطقة السحب والإفلات -->
+      <div id="dropZone" class="drop-zone rounded-xl p-6 text-center bg-slate-900/50 mb-4 transition">
+        <div id="dropContent">
+          <svg class="mx-auto h-10 w-10 text-gray-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+          <p class="text-gray-400 text-sm">اسحب الصورة هنا أو اضغط للرفع</p>
+          <input type="file" id="fileInput" accept="image/*" class="hidden">
+        </div>
+        <img id="preview" class="preview-img mx-auto hidden mt-2" alt="معاينة الصورة">
+      </div>
+
+      <!-- زر الاستخراج -->
+      <button id="generateBtn" disabled class="w-full py-3 bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold rounded-xl transition hover:shadow-lg">
+        🔍 استخرج البرومبت
+      </button>
+
+      <!-- مؤشر التقدم -->
+      <div id="status" class="mt-4 text-sm text-gray-400 text-center hidden">
+        <div class="loader inline-block w-4 h-4 border-2 border-gray-600 border-t-cyan-400 rounded-full align-middle ml-2"></div>
+        <span id="statusText">جارٍ تحميل النموذج...</span>
+      </div>
+
+      <!-- النتيجة -->
+      <div id="resultBox" class="hidden mt-4 bg-slate-900/60 rounded-xl p-4 border border-slate-700">
+        <div class="flex justify-between items-start mb-2">
+          <span class="text-cyan-400 font-semibold text-sm">🇬🇧 English Prompt</span>
+          <button id="copyBtn" class="text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded-lg transition">📋 نسخ</button>
+        </div>
+        <p id="englishPrompt" class="text-gray-200 text-sm leading-relaxed"></p>
+        <button id="translateBtn" class="mt-3 text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded-lg transition w-full">🌐 ترجم للعربية</button>
+        <p id="arabicPrompt" class="text-gray-300 text-sm mt-2 leading-relaxed hidden"></p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { pipeline } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.1';
+
+    // العناصر
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const preview = document.getElementById('preview');
+    const dropContent = document.getElementById('dropContent');
+    const generateBtn = document.getElementById('generateBtn');
+    const statusDiv = document.getElementById('status');
+    const statusText = document.getElementById('statusText');
+    const resultBox = document.getElementById('resultBox');
+    const englishPrompt = document.getElementById('englishPrompt');
+    const arabicPrompt = document.getElementById('arabicPrompt');
+    const copyBtn = document.getElementById('copyBtn');
+    const translateBtn = document.getElementById('translateBtn');
+
+    let imageFile = null;
+    let captioner = null;
+    let translator = null;
+
+    // رفع وسحب الصور
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => { if (e.target.files[0]) loadFile(e.target.files[0]); });
+
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      const file = e.dataTransfer.files[0];
+      if (file && file.type.startsWith('image/')) loadFile(file);
+    });
+
+    function loadFile(file) {
+      imageFile = file;
+      const reader = new FileReader();
+      reader.onload = e => {
+        preview.src = e.target.result;
+        preview.classList.remove('hidden');
+        dropContent.classList.add('hidden');
+        generateBtn.disabled = false;
+        resultBox.classList.add('hidden');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    // تحميل نموذج تحليل الصورة
+    async function loadCaptioner() {
+      if (captioner) return true;
+      statusDiv.classList.remove('hidden');
+      statusText.textContent = 'تحميل نموذج تحليل الصورة (حوالي 180 ميجا)... يُرجى الانتظار';
+      try {
+        captioner = await pipeline('image-to-text', 'Xenova/vit-gpt2-image-captioning');
+        statusText.textContent = 'النموذج جاهز! ارفع صورة.';
+        setTimeout(() => statusDiv.classList.add('hidden'), 1500);
+        return true;
+      } catch (err) {
+        statusText.textContent = 'فشل تحميل النموذج. تأكد من اتصالك بالإنترنت وحاول مجدداً.';
+        console.error(err);
+        return false;
+      }
+    }
+
+    // تحميل نموذج الترجمة
+    async function loadTranslator() {
+      if (translator) return true;
+      statusDiv.classList.remove('hidden');
+      statusText.textContent = 'تحميل نموذج الترجمة (حوالي 100 ميجا)...';
+      try {
+        translator = await pipeline('translation', 'Xenova/opus-mt-en-ar');
+        statusText.textContent = 'الترجمة جاهزة!';
+        setTimeout(() => statusDiv.classList.add('hidden'), 1500);
+        return true;
+      } catch (err) {
+        statusText.textContent = 'تعذر تحميل الترجمة. يمكنك نسخ البرومبت الإنجليزي.';
+        console.error(err);
+        return false;
+      }
+    }
+
+    // استخراج البرومبت
+    generateBtn.addEventListener('click', async () => {
+      if (!imageFile) return;
+      if (!await loadCaptioner()) return;
+
+      resultBox.classList.add('hidden');
+      statusDiv.classList.remove('hidden');
+      statusText.textContent = 'جارٍ التحليل...';
+      generateBtn.disabled = true;
+
+      try {
+        const result = await captioner(preview.src);
+        const promptEn = result[0].generated_text.trim();
+        englishPrompt.textContent = promptEn;
+        arabicPrompt.textContent = '';
+        arabicPrompt.classList.add('hidden');
+        translateBtn.textContent = '🌐 ترجم للعربية';
+        translateBtn.disabled = false;
+        resultBox.classList.remove('hidden');
+      } catch (err) {
+        statusText.textContent = 'فشل التحليل، جرب صورة أخرى.';
+        console.error(err);
+      } finally {
+        statusDiv.classList.add('hidden');
+        generateBtn.disabled = false;
+      }
+    });
+
+    // نسخ
+    copyBtn.addEventListener('click', () => {
+      navigator.clipboard.writeText(englishPrompt.textContent).then(() => {
+        const orig = copyBtn.innerHTML;
+        copyBtn.innerHTML = '✓ تم النسخ';
+        setTimeout(() => { copyBtn.innerHTML = orig; }, 2000);
+      }).catch(() => alert('تعذر النسخ'));
+    });
+
+    // ترجمة
+    translateBtn.addEventListener('click', async () => {
+      if (!arabicPrompt.classList.contains('hidden')) {
+        arabicPrompt.classList.add('hidden');
+        translateBtn.textContent = '🌐 ترجم للعربية';
+        return;
+      }
+      if (!await loadTranslator()) return;
+      translateBtn.disabled = true;
+      translateBtn.textContent = '⏳ جارٍ الترجمة...';
+      try {
+        const result = await translator(englishPrompt.textContent, { max_length: 128 });
+        arabicPrompt.textContent = result[0].translation_text.trim();
+        arabicPrompt.classList.remove('hidden');
+        translateBtn.textContent = '✅ تمت الترجمة';
+      } catch {
+        arabicPrompt.textContent = 'فشلت الترجمة.';
+        arabicPrompt.classList.remove('hidden');
+      } finally {
+        translateBtn.disabled = false;
+      }
+    });
+
+    // تسجيل Service Worker
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(console.error);
+    }
+  </script>
+</body>
+  </html>
